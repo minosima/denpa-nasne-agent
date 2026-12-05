@@ -250,12 +250,75 @@ func newSink(req streamRequest) *sink {
 }
 
 // start は nasne への接続を開き、成功すれば pump を始める (opener が 1 回だけ呼ぶ)。
+//
+// BS で TS ID 指定 ("BS15:16625") のときは、recpt1 のスロット候補を順に開き、
+// 流れてきた TS の PAT がその TS ID と一致するものを選ぶ。スロットの並びと
+// TS ID の対応は放送ごとに違うので、名前からは決められないため。
 func (m *tunerManager) start(l *lease) {
-	url := streamURL(m.nasne, l.typ, l.channel, l.sid, l.si)
+	base, tsid := splitTSID(l.channel)
+	if l.typ == "GR" {
+		base = strings.TrimPrefix(base, "T") // recpt1 は番号だけ
+	}
+	candidates := []string{base}
+	probe := false
+	if l.typ == "BS" && tsid >= 0 {
+		candidates = slotCandidates(base)
+		probe = len(candidates) > 1
+	}
+	sawNotFound := false
+	for _, cand := range candidates {
+		res, status, msg := m.openUpstream(l, cand)
+		if status != 0 {
+			if status == -1 {
+				return // 畳まれた lease。失敗として数えない
+			}
+			if status == http.StatusNotFound && probe {
+				sawNotFound = true
+				continue // このスロットには放送が無い。次の候補へ
+			}
+			m.failLease(l, status, msg)
+			return
+		}
+		if !probe {
+			m.log.logf("%s %s を開きました (si=%v sid=%d)", l.typ, l.channel, l.si, l.sid)
+			go m.pump(l, res.Body, nil)
+			return
+		}
+		prefix, found, alive := readProbe(l.ctx, res.Body, tsid)
+		if alive && found == tsid {
+			m.log.logf("%s %s を開きました (実チャンネル %s, si=%v sid=%d)",
+				l.typ, l.channel, cand, l.si, l.sid)
+			go m.pump(l, res.Body, prefix)
+			return
+		}
+		res.Body.Close()
+		if !alive {
+			// 上流が応答しない・切れた場合はスロット探しを続けても同じなので止める
+			if l.ctx.Err() != nil {
+				return
+			}
+			m.failLease(l, http.StatusBadGateway, "nasne から TS が届きません")
+			return
+		}
+		// 別の TS が流れてきた。次のスロット候補へ
+	}
+	if sawNotFound {
+		m.failLease(l, http.StatusInternalServerError,
+			fmt.Sprintf("%s: 同期しませんでした (電波が来ていないか、その周波数に放送がありません)", m.name))
+		return
+	}
+	m.failLease(l, http.StatusInternalServerError,
+		fmt.Sprintf("%s %s: 指定の TS (%d) が見つかりませんでした", l.typ, l.channel, tsid))
+}
+
+// openUpstream は recpt1 の 1 チャンネルを開き、200 のときだけ応答を返す。
+// 失敗時は lease に渡すステータスと理由を返す (404 は呼び出し側で
+// 「次の候補を試す」判断に使えるよう、そのまま 404 で返す)。
+func (m *tunerManager) openUpstream(l *lease, channel string) (*http.Response, int, string) {
+	url := streamURL(m.nasne, l.typ, channel, l.sid, l.si)
 	req, err := http.NewRequestWithContext(l.ctx, http.MethodGet, url, nil)
 	if err != nil {
-		m.failLease(l, http.StatusInternalServerError, err.Error())
-		return
+		return nil, http.StatusInternalServerError, err.Error()
 	}
 	type result struct {
 		res *http.Response
@@ -271,40 +334,76 @@ func (m *tunerManager) start(l *lease) {
 	case r := <-resCh:
 		if r.err != nil {
 			if l.ctx.Err() != nil {
-				return // 取り上げ等で畳まれた lease。失敗として数えない
+				return nil, -1, "" // 取り上げ等で畳まれた lease。失敗として数えない
 			}
-			m.failLease(l, http.StatusBadGateway, "nasne に繋がりません: "+r.err.Error())
-			return
+			return nil, http.StatusBadGateway, "nasne に繋がりません: " + r.err.Error()
 		}
 		res = r.res
 	case <-time.After(headerWait):
 		l.cancel()
-		m.failLease(l, http.StatusBadGateway, "nasne から応答がありません")
-		return
+		return nil, http.StatusBadGateway, "nasne から応答がありません"
 	}
-	if res.StatusCode != http.StatusOK {
-		// 本文は default のときだけ読む。503/404 で先に本文を読むと、
-		// Content-Length の無い keep-alive 応答では相手が接続を閉じるまで
-		// 読みが終わらず、失敗の返答自体が止まってしまう (スモークテストで検出)。
-		switch res.StatusCode {
-		case http.StatusServiceUnavailable:
-			res.Body.Close()
-			// nasne 側で使用中 (ほかのクライアントが握っている等)。denpa は 409 を空き待ちとして掛け直す
-			m.failLease(l, http.StatusConflict, "nasne のチューナーは使用中です")
-		case http.StatusNotFound:
-			res.Body.Close()
-			m.failLease(l, http.StatusInternalServerError,
-				fmt.Sprintf("%s: 同期しませんでした (電波が来ていないか、その周波数に放送がありません)", m.name))
-		default:
-			body, _ := io.ReadAll(io.LimitReader(res.Body, 500))
-			res.Body.Close()
-			m.failLease(l, http.StatusBadGateway,
-				fmt.Sprintf("nasne が %d を返しました: %s", res.StatusCode, strings.TrimSpace(string(body))))
+	if res.StatusCode == http.StatusOK {
+		return res, 0, ""
+	}
+	// 本文は default のときだけ読む。503/404 で先に本文を読むと、
+	// Content-Length の無い keep-alive 応答では相手が接続を閉じるまで
+	// 読みが終わらず、失敗の返答自体が止まってしまう (スモークテストで検出)。
+	switch res.StatusCode {
+	case http.StatusServiceUnavailable:
+		res.Body.Close()
+		// nasne 側で使用中 (ほかのクライアントが握っている等)。denpa は 409 を空き待ちとして掛け直す
+		return nil, http.StatusConflict, "nasne のチューナーは使用中です"
+	case http.StatusNotFound:
+		res.Body.Close()
+		return nil, http.StatusNotFound, ""
+	default:
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 500))
+		res.Body.Close()
+		return nil, http.StatusBadGateway,
+			fmt.Sprintf("nasne が %d を返しました: %s", res.StatusCode, strings.TrimSpace(string(body)))
+	}
+}
+
+const probeLimit = 512 * 1024
+
+// readProbe は上流の最初の部分を読み、PAT の TS ID を返す。
+// prefix は読み込んだ分そのもので、選ばれた場合は pump が先に流す。
+// found は PAT が読めなければ -1、alive は上流が生きていれば true。
+func readProbe(ctx context.Context, body io.Reader, want int) (prefix []byte, found int, alive bool) {
+	found = -1
+	deadline := time.Now().Add(10 * time.Second)
+	var buf []byte
+	for len(buf) < probeLimit {
+		type rd struct {
+			n   int
+			err error
 		}
-		return
+		ch := make(chan rd, 1)
+		b := make([]byte, 32*1024)
+		go func() {
+			n, err := body.Read(b)
+			ch <- rd{n, err}
+		}()
+		var r rd
+		select {
+		case r = <-ch:
+		case <-ctx.Done():
+			return buf, found, false
+		case <-time.After(time.Until(deadline)):
+			return buf, found, len(buf) > 0
+		}
+		if r.n > 0 {
+			buf = append(buf, b[:r.n]...)
+			if id, ok := patTSID(buf); ok {
+				return buf, id, true
+			}
+		}
+		if r.err != nil {
+			return buf, found, len(buf) > 0
+		}
 	}
-	m.log.logf("%s %s を開きました (si=%v sid=%d)", l.typ, l.channel, l.si, l.sid)
-	go m.pump(l, res.Body)
+	return buf, found, true
 }
 
 // failLease は ready 前の失敗を確定させ、待っている利用者全員に伝える。
@@ -328,8 +427,9 @@ func (m *tunerManager) failLease(l *lease, status int, msg string) {
 }
 
 // pump は上流の TS を読み、利用者へ配る。最初の 1 塊で ready を閉じる。
+// prefix はスロット判定で読み込んだ先行分で、最初にそのまま流す。
 // 上流が向こうから終わったら、残っている利用者は失敗として落とす。
-func (m *tunerManager) pump(l *lease, body io.ReadCloser) {
+func (m *tunerManager) pump(l *lease, body io.ReadCloser, prefix []byte) {
 	defer body.Close()
 	defer func() {
 		m.mu.Lock()
@@ -383,6 +483,22 @@ func (m *tunerManager) pump(l *lease, body io.ReadCloser) {
 
 	buf := make([]byte, 64*1024)
 	first := true
+	if len(prefix) > 0 {
+		chunk := make([]byte, len(prefix))
+		copy(chunk, prefix)
+		first = false
+		close(l.ready)
+		m.mu.Lock()
+		for s := range l.sinks {
+			select {
+			case s.queue <- chunk:
+			default:
+				m.log.logf("%s の受け手が読まないので切ります", s.use)
+				m.closeSinkLocked(s, true)
+			}
+		}
+		m.mu.Unlock()
+	}
 	for {
 		n, err := body.Read(buf)
 		if n > 0 {

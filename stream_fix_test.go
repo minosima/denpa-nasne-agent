@@ -1,0 +1,173 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// 偽 recpt1: チャンネル名ごとに違う TS ID の PAT を流す。
+func tsPacket(pid int, payload []byte) []byte {
+	pkt := make([]byte, 188)
+	pkt[0] = 0x47
+	pkt[1] = 0x40 | byte((pid>>8)&0x1f)
+	pkt[2] = byte(pid)
+	pkt[3] = 0x10
+	copy(pkt[4:], payload)
+	for i := 4 + len(payload); i < 188; i++ {
+		pkt[i] = 0xff
+	}
+	return pkt
+}
+
+func patPacket(tsid int) []byte {
+	sec := []byte{
+		0x00,       // pointer_field
+		0x00,       // table_id
+		0xb0, 0x09, // section_length = 9
+		byte(tsid >> 8), byte(tsid),
+		0xc1, 0x00, 0x00, // version/current, section numbers
+		0x00, 0x01, 0xe1, 0x00, // program 1 -> PMT 0x100
+		0x00, 0x00, 0x00, 0x00, // CRC (偽物でよい)
+	}
+	return tsPacket(0, sec)
+}
+
+func nullPacket() []byte { return tsPacket(0x1fff, nil) }
+
+type fakeRecpt1 struct {
+	mu   sync.Mutex
+	hits []string
+	tsid map[string]int
+}
+
+func (f *fakeRecpt1) handler(w http.ResponseWriter, r *http.Request) {
+	ch := strings.TrimPrefix(r.URL.Path, "/tuner/")
+	f.mu.Lock()
+	f.hits = append(f.hits, ch)
+	f.mu.Unlock()
+	id, ok := f.tsid[ch]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "video/MP2T")
+	w.WriteHeader(http.StatusOK)
+	fl, _ := w.(http.Flusher)
+	for {
+		if _, err := w.Write(patPacket(id)); err != nil {
+			return
+		}
+		for i := 0; i < 10; i++ {
+			if _, err := w.Write(nullPacket()); err != nil {
+				return
+			}
+		}
+		if fl != nil {
+			fl.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (f *fakeRecpt1) hitsCopy() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.hits...)
+}
+
+func readTSID(t *testing.T, url string) (int, []byte) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("GET %s: status %d: %s", url, res.StatusCode, b)
+	}
+	buf := make([]byte, 0, 64*1024)
+	tmp := make([]byte, 8192)
+	for len(buf) < 32*1024 {
+		n, err := res.Body.Read(tmp)
+		buf = append(buf, tmp[:n]...)
+		if err != nil {
+			break
+		}
+	}
+	id, ok := patTSID(buf)
+	if !ok {
+		t.Fatalf("応答から PAT が読めません (%d バイト)", len(buf))
+	}
+	return id, buf
+}
+
+func TestSatelliteTSIDRouting(t *testing.T) {
+	fake := &fakeRecpt1{tsid: map[string]int{
+		"BS15":   16625,
+		"BS15_1": 16626,
+		"BS15_2": 18675,
+		"CS02":   24608,
+		"27":     32736,
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer srv.Close()
+
+	m := newTunerManager(srv.URL, "nasne", newLogger(), newEventHub())
+	agent := httptest.NewServer(http.HandlerFunc(m.handleStream))
+	defer agent.Close()
+
+	// BS15:16626 はスロット _1 の TS が返ること
+	id, _ := readTSID(t, agent.URL+"/denpa/stream?type=BS&channel=BS15:16626&use=epg&priority=1")
+	if id != 16626 {
+		t.Errorf("BS15:16626 の応答 TS ID = %d, want 16626", id)
+	}
+	time.Sleep(6 * time.Second)
+	hits := fake.hitsCopy()
+	if len(hits) < 2 || hits[len(hits)-1] != "BS15_1" {
+		t.Errorf("上流ヒット = %v, 最後が BS15_1 のはず", hits)
+	}
+
+	// 素の BS15 (TS ID 指定なし) は従来どおり
+	id, _ = readTSID(t, agent.URL+"/denpa/stream?type=BS&channel=BS15&use=epg&priority=1")
+	if id != 16625 {
+		t.Errorf("BS15 の応答 TS ID = %d, want 16625", id)
+	}
+
+	time.Sleep(6 * time.Second)
+	// CS は ":TSID" を落として開けること
+	id, _ = readTSID(t, agent.URL+"/denpa/stream?type=CS&channel=CS02:24608&use=epg&priority=1")
+	if id != 24608 {
+		t.Errorf("CS02:24608 の応答 TS ID = %d, want 24608", id)
+	}
+
+	time.Sleep(6 * time.Second)
+	// 地デジは denpa の "T27" 表記で来る (recpt1 へは "27" で渡る)
+	id, _ = readTSID(t, agent.URL+"/denpa/stream?type=GR&channel=T27&use=epg&priority=1")
+	if id != 32736 {
+		t.Errorf("GR 27 の応答 TS ID = %d, want 32736", id)
+	}
+
+	time.Sleep(6 * time.Second)
+	// 存在しない TS ID は失敗すること
+	res, err := http.Get(agent.URL + "/denpa/stream?type=BS&channel=BS15:9999&use=epg&priority=1")
+	if err != nil {
+		t.Fatalf("GET (存在しない TS): %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Errorf("BS15:9999 が成功してしまった")
+	}
+	fmt.Println("hits:", fake.hitsCopy())
+}
