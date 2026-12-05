@@ -1,0 +1,30 @@
+# denpa と同じネットワークに置く例 (Jetson Nano 上)。
+# denpa 本体には手を入れず、設定の「受信」→「エージェント」から
+# 登録用の URL で足す想定。
+#
+# 登録用の URL の出し方:
+#   docker compose -f compose.example.yml exec denpa-nasne-agent denpa-nasne-agent --pair
+# (まだ誰とも組んでいなければ、起動ログにも出る)
+services:
+  denpa-nasne-agent:
+    build: .
+    image: denpa-nasne-agent:0.1.0
+    container_name: denpa-nasne-agent
+    restart: unless-stopped
+    environment:
+      NASNE_URL: "http://192.168.1.10:8301" # ← nasne のアドレスに書き換える
+      AGENT_NAME: "nasne"
+      DENPA_VERSION: "v2.70.0"
+      # AGENT_PAIR_TOKEN: ""  # 空なら /config/pair-token に作られる
+    volumes:
+      - denpa-nasne-agent-config:/config
+    networks:
+      - denpa
+
+networks:
+  denpa:
+    external: true
+    name: denpa_default # ← denpa の compose が作るネットワーク名に合わせる
+
+volumes:
+  denpa-nasne-agent-config:
