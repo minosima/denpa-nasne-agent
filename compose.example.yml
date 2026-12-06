@@ -14,7 +14,7 @@ services:
     environment:
       NASNE_URL: "http://<nasneのIPアドレス>:8301" # ← nasne のアドレスに書き換える
       AGENT_NAME: "nasne"
-      DENPA_VERSION: "v2.70.0"
+      DENPA_VERSION: "v2.71.0"
       # AGENT_PAIR_TOKEN: ""  # 空なら /config/pair-token に作られる
     volumes:
       - denpa-nasne-agent-config:/config

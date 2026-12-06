@@ -19,9 +19,11 @@ denpa 本体は無改変で、登録は通常のエージェント追加の手�
 
 安定性には環境による面があり、評価を続けている。
 
+denpa v2.71.0 でも稼働中（2026-12-06、申告版を v2.71.0 に更新）。
+
 ## 前提条件
 
-- denpa（v2.70.0 で確認）が動いていること
+- denpa（v2.70.0・v2.71.0 で確認）が動いていること
 - nasne で SonyNasne-debian の nasne-recpt1 が動いていて、エージェントから
   HTTP（ポート 8301）で届くこと
 - nasne へ名前か固定 IP で届くこと。推奨は、ルーターの DHCP 固定割り当てで
@@ -151,7 +153,7 @@ denpa-nasne-agent --status   # 動いているエージェントのチューナ�
 | `AGENT_HOST` | 全インターフェース | 待ち受けアドレス |
 | `AGENT_PAIR_TOKEN` | ファイルから | 合言葉。空なら `<設定>/pair-token` を使う |
 | `AGENT_CONFIG_DIR` | `./config` | tls・チャンネルの控え・カード ID の置き場（コンテナでは `/config`） |
-| `DENPA_VERSION` | `v2.70.0` | `/denpa/about` で返す版（相手の denpa の版に合わせる） |
+| `DENPA_VERSION` | `v2.71.0` | `/denpa/about` で返す版（相手の denpa の版に合わせる） |
 
 ## 制限事項
 
