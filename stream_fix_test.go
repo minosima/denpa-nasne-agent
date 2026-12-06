@@ -171,3 +171,30 @@ func TestSatelliteTSIDRouting(t *testing.T) {
 	}
 	fmt.Println("hits:", fake.hitsCopy())
 }
+
+// TestNoSignalHasReason は、無信号チャンネル (recpt1 が 404) の失敗に
+// 理由が付くこと。理由が空だとログ行と denpa への error が空になる。
+func TestNoSignalHasReason(t *testing.T) {
+	fake := &fakeRecpt1{tsid: map[string]int{
+		"27": 32736,
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer srv.Close()
+
+	m := newTunerManager(srv.URL, "nasne", newLogger(), newEventHub())
+	agent := httptest.NewServer(http.HandlerFunc(m.handleStream))
+	defer agent.Close()
+
+	res, err := http.Get(agent.URL + "/denpa/stream?type=GR&channel=T99&use=epg&priority=1")
+	if err != nil {
+		t.Fatalf("GET (無信号): %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("無信号のステータス = %d, want 404", res.StatusCode)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(b), "放送がありません") {
+		t.Errorf("無信号の error が空か想定外: %s", strings.TrimSpace(string(b)))
+	}
+}

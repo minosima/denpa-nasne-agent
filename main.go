@@ -19,7 +19,7 @@ import (
 // チューナーエージェント。Mirakurun を経由しない。
 //
 // 設定は環境変数:
-//   NASNE_URL        recpt1 のベース URL (必須)。例: http://192.168.1.10:8301
+//   NASNE_URL        recpt1 のベース URL (必須)。例: http://<nasneのIPアドレス>:8301
 //   AGENT_NAME       エージェントとチューナーの名前 (既定: nasne)
 //   AGENT_PORT       待ち受けポート (既定: 25252)
 //   AGENT_HOST       待ち受けアドレス (既定: 全インターフェース)
@@ -87,7 +87,7 @@ func main() {
 	}
 
 	if cfg.NasneURL == "" {
-		fmt.Fprintln(os.Stderr, "NASNE_URL が空です。recpt1 のベース URL (例: http://192.168.1.10:8301) を設定してください")
+		fmt.Fprintln(os.Stderr, "NASNE_URL が空です。recpt1 のベース URL (例: http://<nasneのIPアドレス>:8301) を設定してください")
 		os.Exit(1)
 	}
 

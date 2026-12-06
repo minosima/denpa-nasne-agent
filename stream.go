@@ -356,7 +356,9 @@ func (m *tunerManager) openUpstream(l *lease, channel string) (*http.Response, i
 		return nil, http.StatusConflict, "nasne のチューナーは使用中です"
 	case http.StatusNotFound:
 		res.Body.Close()
-		return nil, http.StatusNotFound, ""
+		// 信号なし・サービスなし。理由を空にしないこと — 空だと
+		// failLease のログ行と denpa への error が空になる。
+		return nil, http.StatusNotFound, "そのチャンネルには放送がありません"
 	default:
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 500))
 		res.Body.Close()

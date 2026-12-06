@@ -12,7 +12,7 @@ services:
     container_name: denpa-nasne-agent
     restart: unless-stopped
     environment:
-      NASNE_URL: "http://192.168.1.10:8301" # ← nasne のアドレスに書き換える
+      NASNE_URL: "http://<nasneのIPアドレス>:8301" # ← nasne のアドレスに書き換える
       AGENT_NAME: "nasne"
       DENPA_VERSION: "v2.70.0"
       # AGENT_PAIR_TOKEN: ""  # 空なら /config/pair-token に作られる
