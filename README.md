@@ -68,19 +68,34 @@ cd denpa-nasne-agent
 git を使わない場合は、GitHub のページから zip をダウンロードして
 展開しても構いません。
 
-### 手順 2: 設定を用意する
+### 手順 2: 設定を用意して、編集する
 
 ```bash
 cp compose.example.yml compose.yml
+nano compose.yml
 ```
 
 compose.yml のうち、環境に合わせて直すのは 2 か所です。
 
-- `NASNE_URL`: nasne-recpt1 のアドレス。名前で届く場合はホスト名でも
-  構いません
-- ネットワーク名（末尾の `name: denpa_default`）: denpa の compose が
-  作るネットワークの名前に合わせます。denpa からエージェントへ名前で
+修正内容の例:
+
+- `NASNE_URL`: nasne-recpt1 のアドレスに書き換えます。名前で届く
+  場合はホスト名でも構いません
+
+  ```yaml
+  NASNE_URL: "http://<nasneのIPアドレス>:8301"
+  ```
+
+- ネットワーク名（末尾の `name:`）: denpa の compose が作る
+  ネットワークの名前に合わせます。denpa からエージェントへ名前で
   届くために必要です
+
+  ```yaml
+  networks:
+    denpa:
+      external: true
+      name: denpa_default # ← denpa のネットワーク名に合わせる
+  ```
 
 ### 手順 3: エージェントを起動する
 
