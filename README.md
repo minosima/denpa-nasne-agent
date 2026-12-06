@@ -50,36 +50,75 @@ denpa ──HTTPS (ペアリング・相互 TLS)── denpa-nasne-agent ──H
 
 ## 動かし方
 
-Docker（Jetson Nano 想定）:
+導入は「ソースを用意する → 設定 → 起動 → denpa に登録する →
+チャンネルを入れる → 確認する」の順です。起動しただけでは denpa からは
+見えず、登録して初めてチューナーとして現れます。
+以下は Docker で動かす手順です（Jetson Nano で検証）。
 
-1. 設定ファイルを用意する
+### 手順 1: ソースを用意する
 
-   ```bash
-   cp compose.example.yml compose.yml   # NASNE_URL とネットワーク名を直す
-   ```
+denpa と同じ Docker ネットワークに置けるマシン（検証環境では denpa と
+同じホスト）で、リポジトリを取得してそのフォルダに入ります。
 
-2. エージェントを起動する
+```bash
+git clone https://github.com/minosima/denpa-nasne-agent.git
+cd denpa-nasne-agent
+```
 
-   ```bash
-   docker compose up -d --build
-   ```
+git を使わない場合は、GitHub のページから zip をダウンロードして
+展開しても構いません。
 
-3. 登録用の URL を出す
+### 手順 2: 設定を用意する
 
-   ```bash
-   docker compose exec denpa-nasne-agent denpa-nasne-agent --pair
-   ```
+```bash
+cp compose.example.yml compose.yml
+```
 
-4. 出た URL を denpa の設定「受信」→「エージェント」に貼って登録する
-5. denpa で nasne を対象に地デジのチャンネルスキャンを実行する
-   （BS・CS の局は放送の一覧から自動で入る）
-6. 登録とチューナーの状態は次で確認できる
+compose.yml のうち、環境に合わせて直すのは 2 か所です。
 
-   ```bash
-   docker compose exec denpa-nasne-agent denpa-nasne-agent --status
-   ```
+- `NASNE_URL`: nasne-recpt1 のアドレス。名前で届く場合はホスト名でも
+  構いません
+- ネットワーク名（末尾の `name: denpa_default`）: denpa の compose が
+  作るネットワークの名前に合わせます。denpa からエージェントへ名前で
+  届くために必要です
 
-単体で動かす場合:
+### 手順 3: エージェントを起動する
+
+```bash
+docker compose up -d --build
+```
+
+この時点ではまだ denpa に登録されていないので、チューナーは現れません。
+
+### 手順 4: denpa に登録する
+
+登録用の URL を出します。
+
+```bash
+docker compose exec denpa-nasne-agent denpa-nasne-agent --pair
+```
+
+出た URL を、denpa の設定「受信」→「エージェント」に貼って登録します。
+URL は同じコマンドでいつでも再発行できます。
+
+### 手順 5: チャンネルを入れる
+
+denpa で、nasne を対象に地デジのチャンネルスキャンを実行します。
+地デジはスキャンしないと局が入りません。BS・CS の局は放送の一覧から
+自動で入ります。
+
+### 手順 6: 確認する
+
+```bash
+docker compose exec denpa-nasne-agent denpa-nasne-agent --status
+```
+
+登録とチューナーの状態が表示されます。denpa の画面にチューナーが
+1 台（地デジ・BS・CS 兼用）現れ、視聴できれば完了です。
+
+### 単体で動かす場合
+
+Docker を使わず、Go で直接動かすこともできます。
 
 ```bash
 NASNE_URL=http://<nasneのIPアドレス>:8301 go run .
