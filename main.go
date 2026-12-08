@@ -105,6 +105,7 @@ func main() {
 		fatal(err)
 	}
 	hub := newEventHub()
+	log.faulted = func(text string) { hub.emitFault(log, text) }
 	a := &agent{
 		cfg:      cfg,
 		tls:      st,
@@ -117,6 +118,9 @@ func main() {
 
 	log.logf("起動します: 名前=%s ポート=%d nasne=%s 設定=%s denpa版=%s",
 		cfg.Name, cfg.Port, cfg.NasneURL, cfg.ConfigDir, cfg.DenpaVersion)
+	go newNasneMonitor(log, nasneProbe(cfg.NasneURL)).run()
+	log.logf("nasne の死活監視を始めます (%s ごと、%d 回連続の失敗で denpa に記録)",
+		monitorInterval, monitorFailLimit)
 	if st.pairedCount() == 0 {
 		// 組むための URL は標準出力にだけ出す (/denpa/logs には載せない)
 		fmt.Printf("[agent] denpa と組むときの URL: https://%s:%d#pair=%s\n", advertiseHost(cfg), cfg.Port, st.token)

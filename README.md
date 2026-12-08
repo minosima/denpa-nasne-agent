@@ -165,6 +165,10 @@ denpa-nasne-agent --status   # 動いているエージェントのチューナ�
 新規に書いたもの。ペアリングと API の決まりは denpa の公開ドキュメント
 （docs/agent.md）の仕様に沿い、他者のコードはコピーしていない。
 
+nasne の死活監視（60 秒ごとに recpt1 の応答を確認）を持ち、繋がらない
+状態が 3 分続くと、機材の異常として denpa に記録する（denpa の fault
+通知の仕組みを使う）。
+
 ## ライセンス
 
 AGPL-3.0（GNU Affero General Public License v3.0）。全文は LICENSE を参照。
