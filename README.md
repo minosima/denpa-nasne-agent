@@ -7,6 +7,9 @@ denpa 本体は無改変で、登録は通常のエージェント追加の手�
 
 設計の経緯と判断材料は [docs/design.md](docs/design.md) にある。
 
+ブログページにて検証や経過も残しています、Gitで質問しづらい方はブログでコメントしてください。
+https://blog.hatena.ne.jp/ncos1/ncos1.hatenablog.com/
+
 ## 状態
 
 実機検証済み（2026-12-05）。確認できたこと:
