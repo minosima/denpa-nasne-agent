@@ -22,11 +22,11 @@ https://blog.hatena.ne.jp/ncos1/ncos1.hatenablog.com/
 
 安定性には環境による面があり、評価を続けている。
 
-denpa v2.72.0 でも稼働中（2026-12-09、申告版を v2.72.0 に更新）。
+denpa v2.75.1 でも稼働中（2026-12-11、申告版を v2.75.1 に更新）。
 
 ## 前提条件
 
-- denpa（v2.70.0・v2.71.0・v2.72.0 で確認）が動いていること
+- denpa（v2.70.0・v2.71.0・v2.72.0・v2.75.1 で確認）が動いていること
 - nasne で SonyNasne-debian の nasne-recpt1 が動いていて、エージェントから
   HTTP（ポート 8301）で届くこと
 - nasne へ名前か固定 IP で届くこと。推奨は、ルーターの DHCP 固定割り当てで
@@ -146,6 +146,73 @@ denpa-nasne-agent --pair     # 登録用の URL を出す
 denpa-nasne-agent --status   # 動いているエージェントのチューナー一覧を出す
 ```
 
+## nasne を 2 台以上つなぐ場合
+
+このエージェントは nasne 1 台専用です（1 エージェント・1 台）。
+複数台を 1 つのエージェントに束ねる作りにはしていません。故障や
+再起動の影響範囲をその 1 台で閉じるためです。
+
+2 台目以降は、エージェント（コンテナ）を台数分追加し、denpa には
+それぞれ別のエージェントとして登録します。手順は 1 台目とほぼ同じで、
+分ける必要があるのは次の 4 点です。
+
+- サービス名・`container_name`・`hostname`（denpa から名前で届くため。
+  `hostname` を付けないと、登録用 URL のホスト名がコンテナ ID になり、
+  denpa から届かない場合があります）
+- `NASNE_URL`（その台の nasne のアドレス）
+- `AGENT_NAME`（例: `nasne2`。denpa の画面で見分けるため）
+- 設定ボリューム（ペアリングの合言葉・カード ID・チャンネルの控えが
+  入るため、台ごとに分けます。共有しないでください）
+
+待ち受けポートはコンテナごとに分かれるので、同じ 25252 のままで
+構いません。
+
+`compose.yml` に 2 つ目のサービスを足す例です（1 台目の定義はそのまま）。
+
+```yaml
+services:
+  denpa-nasne-agent:
+    # （1 台目の定義。手順 2 のまま）
+
+  denpa-nasne-agent-2:
+    image: denpa-nasne-agent:0.1.0
+    container_name: denpa-nasne-agent-2
+    hostname: denpa-nasne-agent-2
+    restart: unless-stopped
+    environment:
+      NASNE_URL: "http://<2台目のnasneのIPアドレス>:8301"
+      AGENT_NAME: "nasne2"
+      DENPA_VERSION: "v2.75.1" # ← 1 台目と同じ版
+    volumes:
+      - denpa-nasne-agent-2-config:/config
+    networks:
+      - denpa
+
+volumes:
+  denpa-nasne-agent-config:
+  denpa-nasne-agent-2-config:
+```
+
+追加後の進め方は 1 台目と同じです。
+
+1. 2 台目の nasne でも nasne-recpt1 が動いていて、IP が固定されている
+   ことを確認します
+2. `docker compose up -d` で 2 台目のエージェントを起動します
+3. 登録用 URL を出して、denpa の設定「受信」→「エージェント」に
+   追加します（1 台目とは別のエージェントとして登録されます）
+
+   ```bash
+   docker compose exec denpa-nasne-agent-2 denpa-nasne-agent --pair
+   ```
+
+4. チャンネル情報はエージェントごとに持つため、2 台目を対象に
+   地デジのチャンネルスキャンを実行します。BS・CS の局は自動で入ります
+5. `docker compose exec denpa-nasne-agent-2 denpa-nasne-agent --status`
+   と denpa の画面で、チューナーがもう 1 台現れていることを確認します
+
+なお、この複数台構成は開発環境に nasne が 1 台しかないため未検証です。
+仕組み上は問題ないはずですが、実際に試した場合は結果を教えてください。
+
 ## 設定（環境変数）
 
 | 名前 | 既定 | 意味 |
@@ -156,7 +223,7 @@ denpa-nasne-agent --status   # 動いているエージェントのチューナ�
 | `AGENT_HOST` | 全インターフェース | 待ち受けアドレス |
 | `AGENT_PAIR_TOKEN` | ファイルから | 合言葉。空なら `<設定>/pair-token` を使う |
 | `AGENT_CONFIG_DIR` | `./config` | tls・チャンネルの控え・カード ID の置き場（コンテナでは `/config`） |
-| `DENPA_VERSION` | `v2.72.0` | `/denpa/about` で返す版（相手の denpa の版に合わせる） |
+| `DENPA_VERSION` | `v2.75.1` | `/denpa/about` で返す版（相手の denpa の版に合わせる） |
 
 ## 制限事項
 

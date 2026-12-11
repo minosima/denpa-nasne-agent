@@ -25,7 +25,7 @@ import (
 //   AGENT_HOST       待ち受けアドレス (既定: 全インターフェース)
 //   AGENT_PAIR_TOKEN 合言葉 (空なら AGENT_CONFIG_DIR/pair-token を使う)
 //   AGENT_CONFIG_DIR 設定の置き場 (既定: ./config。コンテナでは /config)
-//   DENPA_VERSION    /denpa/about で返す版 (既定: v2.72.0。denpa と版が
+//   DENPA_VERSION    /denpa/about で返す版 (既定: v2.75.1。denpa と版が
 //                    違うと設定画面に注意が出るので、相手の版に合わせる)
 
 const agentVersion = "0.1.0"
@@ -46,7 +46,7 @@ func loadConfig() config {
 		Host:         os.Getenv("AGENT_HOST"),
 		PairToken:    os.Getenv("AGENT_PAIR_TOKEN"),
 		ConfigDir:    envOr("AGENT_CONFIG_DIR", "./config"),
-		DenpaVersion: envOr("DENPA_VERSION", "v2.72.0"),
+		DenpaVersion: envOr("DENPA_VERSION", "v2.75.1"),
 		NasneURL:     strings.TrimRight(os.Getenv("NASNE_URL"), "/"),
 	}
 	cfg.Port = 25252
