@@ -20,12 +20,14 @@ import (
 //
 // 設定は環境変数:
 //   NASNE_URL        recpt1 のベース URL (必須)。例: http://<nasneのIPアドレス>:8301
+//   NASNE_DUAL       1 なら地デジ系と衛星系を別チューナーとして申告する
+//                    (nasne 側の NASNE_RECPT1_DUAL=1 と合わせて使う)
 //   AGENT_NAME       エージェントとチューナーの名前 (既定: nasne)
 //   AGENT_PORT       待ち受けポート (既定: 25252)
 //   AGENT_HOST       待ち受けアドレス (既定: 全インターフェース)
 //   AGENT_PAIR_TOKEN 合言葉 (空なら AGENT_CONFIG_DIR/pair-token を使う)
 //   AGENT_CONFIG_DIR 設定の置き場 (既定: ./config。コンテナでは /config)
-//   DENPA_VERSION    /denpa/about で返す版 (既定: v2.79.0。denpa と版が
+//   DENPA_VERSION    /denpa/about で返す版 (既定: v2.80.1。denpa と版が
 //                    違うと設定画面に注意が出るので、相手の版に合わせる)
 
 const agentVersion = "0.1.0"
@@ -38,6 +40,7 @@ type config struct {
 	ConfigDir    string
 	DenpaVersion string
 	NasneURL     string
+	Dual         bool
 }
 
 func loadConfig() config {
@@ -46,8 +49,9 @@ func loadConfig() config {
 		Host:         os.Getenv("AGENT_HOST"),
 		PairToken:    os.Getenv("AGENT_PAIR_TOKEN"),
 		ConfigDir:    envOr("AGENT_CONFIG_DIR", "./config"),
-		DenpaVersion: envOr("DENPA_VERSION", "v2.79.0"),
+		DenpaVersion: envOr("DENPA_VERSION", "v2.80.1"),
 		NasneURL:     strings.TrimRight(os.Getenv("NASNE_URL"), "/"),
+		Dual:         os.Getenv("NASNE_DUAL") == "1",
 	}
 	cfg.Port = 25252
 	if p := os.Getenv("AGENT_PORT"); p != "" {
@@ -112,7 +116,7 @@ func main() {
 		log:      log,
 		hub:      hub,
 		channels: channels,
-		tuner:    newTunerManager(cfg.NasneURL, cfg.Name, log, hub),
+		tuner:    newTunerManager(cfg.NasneURL, cfg.Name, cfg.Dual, log, hub),
 		cardID:   cardID,
 	}
 

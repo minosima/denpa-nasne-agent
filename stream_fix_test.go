@@ -124,7 +124,7 @@ func TestSatelliteTSIDRouting(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
 	defer srv.Close()
 
-	m := newTunerManager(srv.URL, "nasne", newLogger(), newEventHub())
+	m := newTunerManager(srv.URL, "nasne", false, newLogger(), newEventHub())
 	agent := httptest.NewServer(http.HandlerFunc(m.handleStream))
 	defer agent.Close()
 
@@ -172,6 +172,63 @@ func TestSatelliteTSIDRouting(t *testing.T) {
 	fmt.Println("hits:", fake.hitsCopy())
 }
 
+// 地デジ系と衛星系は同時に開けること。衛星系同士 (BS と CS) は競合すること。
+func TestDualBandSimultaneous(t *testing.T) {
+	fake := &fakeRecpt1{tsid: map[string]int{
+		"27":   32736,
+		"BS15": 16625,
+		"CS02": 24608,
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer srv.Close()
+	m := newTunerManager(srv.URL, "nasne", true, newLogger(), newEventHub())
+	agent := httptest.NewServer(http.HandlerFunc(m.handleStream))
+	defer agent.Close()
+
+	// GR を開いたまま保持する
+	grRes, err := http.Get(agent.URL + "/denpa/stream?type=GR&channel=T27&use=view&priority=10&tuner=nasne-gr")
+	if err != nil || grRes.StatusCode != http.StatusOK {
+		t.Fatalf("GR open: %v status=%v", err, grRes)
+	}
+	defer grRes.Body.Close()
+	buf := make([]byte, 8192)
+	if _, err := grRes.Body.Read(buf); err != nil {
+		t.Fatalf("GR read: %v", err)
+	}
+
+	// BS は同時でも開ける
+	bsRes, err := http.Get(agent.URL + "/denpa/stream?type=BS&channel=BS15&use=view&priority=10&tuner=nasne-sat")
+	if err != nil || bsRes.StatusCode != http.StatusOK {
+		t.Fatalf("BS open while GR busy: %v status=%v", err, bsRes)
+	}
+	defer bsRes.Body.Close()
+	if _, err := bsRes.Body.Read(buf); err != nil {
+		t.Fatalf("BS read: %v", err)
+	}
+
+	// CS は衛星系が使用中なので 409
+	csRes, err := http.Get(agent.URL + "/denpa/stream?type=CS&channel=CS02&use=view&priority=10&tuner=nasne-sat")
+	if err != nil {
+		t.Fatalf("CS open: %v", err)
+	}
+	defer csRes.Body.Close()
+	if csRes.StatusCode != http.StatusConflict {
+		t.Errorf("CS while BS busy: status=%d, want 409", csRes.StatusCode)
+	}
+
+	// tunerViews は 2 台で、両系統に channel が出る
+	views := m.tunerViews()
+	if len(views) != 2 {
+		t.Fatalf("tunerViews len=%d, want 2", len(views))
+	}
+	for _, v := range views {
+		vm := v.(map[string]any)
+		if vm["channel"] == nil {
+			t.Errorf("view %v channel=nil, want busy", vm["name"])
+		}
+	}
+}
+
 // TestNoSignalHasReason は、無信号チャンネル (recpt1 が 404) の失敗に
 // 理由が付くこと。理由が空だとログ行と denpa への error が空になる。
 func TestNoSignalHasReason(t *testing.T) {
@@ -181,7 +238,7 @@ func TestNoSignalHasReason(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
 	defer srv.Close()
 
-	m := newTunerManager(srv.URL, "nasne", newLogger(), newEventHub())
+	m := newTunerManager(srv.URL, "nasne", false, newLogger(), newEventHub())
 	agent := httptest.NewServer(http.HandlerFunc(m.handleStream))
 	defer agent.Close()
 

@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-// 選局の中核。nasne-recpt1 は 1 本のロックで 1 サービスしか出さないので、
-// 本エージェントはチューナーを 1 台として申告し、denpa の約束
-// (docs/agent.md「選ぶ順の約束」「共有の決まり」) をこの 1 台の中で守る。
+// 選局の中核。nasne-recpt1 は --dual-tuner で地デジ系と衛星系 (BS/CS) を
+// 同時に出せるので、本エージェントはチューナーを 2 台 (GR 用と BS/CS 用)
+// として申告し、denpa の約束 (docs/agent.md「選ぶ順の約束」「共有の決まり」)
+// を系統ごとに守る。系統をまたぐ同時利用は互いに干渉しない。
 //
 // - 同じチャンネル・同じサービス (または SI だけの利用者) は 1 本の接続を共有する
 // - 優先度の高い要求は、使用中の利用者を接続ごと壊して取り上げる
@@ -56,6 +57,7 @@ type sink struct {
 }
 
 type lease struct {
+	band     string // "GR" (地デジ系) か "SAT" (衛星系)
 	typ      string
 	channel  string
 	si       bool
@@ -81,16 +83,31 @@ type tunerManager struct {
 	client *http.Client
 	log    *logger
 	hub    *eventHub
-	cur    *lease
+	dual   bool              // true なら地デジ系と衛星系を別チューナーとして申告する
+	cur    map[string]*lease // band ごとの lease
 }
 
-func newTunerManager(nasneBase, name string, log *logger, hub *eventHub) *tunerManager {
+// bandOf は放送種別から系統を返す。BS と CS は同じ衛星系を共有する。
+// dual でなければ全種別が 1 系統に寄り、従来どおり 1 台として振る舞う。
+func (m *tunerManager) bandOf(typ string) string {
+	if !m.dual {
+		return "ALL"
+	}
+	if typ == "GR" {
+		return "GR"
+	}
+	return "SAT"
+}
+
+func newTunerManager(nasneBase, name string, dual bool, log *logger, hub *eventHub) *tunerManager {
 	return &tunerManager{
 		nasne:  strings.TrimRight(nasneBase, "/"),
 		name:   name,
 		client: &http.Client{},
 		log:    log,
 		hub:    hub,
+		dual:   dual,
+		cur:    map[string]*lease{},
 	}
 }
 
@@ -135,8 +152,8 @@ func (m *tunerManager) endLeaseLocked(l *lease) {
 	if l.cancel != nil {
 		l.cancel()
 	}
-	if m.cur == l {
-		m.cur = nil
+	if m.cur[l.band] == l {
+		delete(m.cur, l.band)
 	}
 }
 
@@ -155,7 +172,7 @@ func (m *tunerManager) detach(l *lease, s *sink) {
 	l.linger = time.AfterFunc(lingerDuration, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if len(l.sinks) == 0 && m.cur == l {
+		if len(l.sinks) == 0 && m.cur[l.band] == l {
 			m.log.logf("%s %s の選局を終えます (余韻が切れました)", l.typ, l.channel)
 			m.endLeaseLocked(l)
 			m.hub.emit("tuners")
@@ -169,20 +186,23 @@ func (m *tunerManager) attach(req streamRequest) (*lease, *sink, bool, int, stri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	band := m.bandOf(req.typ)
+	cur := m.cur[band]
+
 	// 引き継ぎ: after= の利用者はもう離れたものとして扱う
-	if m.cur != nil && len(req.after) > 0 {
-		for s := range m.cur.sinks {
+	if cur != nil && len(req.after) > 0 {
+		for s := range cur.sinks {
 			for _, a := range req.after {
 				if s.use == a {
 					m.closeSinkLocked(s, false) // 正常に終わらせる
-					delete(m.cur.sinks, s)
+					delete(cur.sinks, s)
 				}
 			}
 		}
 	}
 
-	if m.cur != nil {
-		l := m.cur
+	if cur != nil {
+		l := cur
 		if compatible(l, req) {
 			if l.linger != nil {
 				l.linger.Stop()
@@ -220,6 +240,7 @@ func (m *tunerManager) attach(req streamRequest) (*lease, *sink, bool, int, stri
 	// 新しく開く
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &lease{
+		band:    band,
 		typ:     req.typ,
 		channel: req.channel,
 		si:      req.keyless,
@@ -235,7 +256,7 @@ func (m *tunerManager) attach(req streamRequest) (*lease, *sink, bool, int, stri
 	}
 	s := newSink(req)
 	l.sinks[s] = struct{}{}
-	m.cur = l
+	m.cur[band] = l
 	m.hub.emit("tuners")
 	return l, s, true, 0, ""
 }
@@ -416,8 +437,8 @@ func (m *tunerManager) failLease(l *lease, status int, msg string) {
 		l.fail = status
 		l.failMsg = msg
 	}
-	if m.cur == l {
-		m.cur = nil
+	if m.cur[l.band] == l {
+		delete(m.cur, l.band)
 	}
 	l.ended = true
 	m.mu.Unlock()
@@ -435,9 +456,9 @@ func (m *tunerManager) pump(l *lease, body io.ReadCloser, prefix []byte) {
 	defer body.Close()
 	defer func() {
 		m.mu.Lock()
-		wasCurrent := m.cur == l
+		wasCurrent := m.cur[l.band] == l
 		if wasCurrent {
-			m.cur = nil
+			delete(m.cur, l.band)
 		}
 		l.ended = true
 		var rest []*sink
@@ -558,9 +579,24 @@ func (m *tunerManager) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 		req.service = v
 	}
-	if pin := q.Get("tuner"); pin != "" && pin != m.name {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "そのチューナーはありません: " + pin})
-		return
+	if pin := q.Get("tuner"); pin != "" {
+		// 旧申告 (1 台) の pin も受ける。系統指定の pin は種別と合うこと
+		switch pin {
+		case m.name:
+		case m.name + "-gr":
+			if req.typ != "GR" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "そのチューナーは地デジ専用です: " + pin})
+				return
+			}
+		case m.name + "-sat":
+			if req.typ == "GR" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "そのチューナーは衛星専用です: " + pin})
+				return
+			}
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "そのチューナーはありません: " + pin})
+			return
+		}
 	}
 	if !validChannel(req.typ, req.channel) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "type・channel を確かめてください"})
@@ -622,33 +658,53 @@ func (m *tunerManager) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// tunerView は GET /denpa/tuners の 1 台ぶん。
-func (m *tunerManager) tunerView() map[string]any {
+// tunerViews は GET /denpa/tuners の一覧。地デジ系と衛星系の 2 台を申告する。
+func (m *tunerManager) tunerViews() []any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rank := 0
-	view := map[string]any{
-		"index":      0,
-		"name":       m.name,
-		"types":      []string{"GR", "BS", "CS"},
-		"receivable": []string{"GR", "BS", "CS"},
-		"disabled":   false,
-		"rank":       rank,
-		"device":     nil,
-		"pin":        m.name,
-		"lnb":        nil,
-		"channel":    nil,
-		"users":      []any{},
-		"error":      nil,
-		"signal":     nil,
+	defs := []struct {
+		band   string
+		suffix string
+		types  []string
+	}{
+		{"ALL", "", []string{"GR", "BS", "CS"}},
 	}
-	if m.cur != nil {
-		view["channel"] = map[string]any{"type": m.cur.typ, "channel": m.cur.channel}
-		users := []any{}
-		for s := range m.cur.sinks {
-			users = append(users, map[string]any{"use": s.use, "priority": s.priority})
+	if m.dual {
+		defs = []struct {
+			band   string
+			suffix string
+			types  []string
+		}{
+			{"GR", "-gr", []string{"GR"}},
+			{"SAT", "-sat", []string{"BS", "CS"}},
 		}
-		view["users"] = users
 	}
-	return view
+	views := make([]any, 0, len(defs))
+	for i, d := range defs {
+		view := map[string]any{
+			"index":      i,
+			"name":       m.name + d.suffix,
+			"types":      d.types,
+			"receivable": d.types,
+			"disabled":   false,
+			"rank":       0,
+			"device":     nil,
+			"pin":        m.name + d.suffix,
+			"lnb":        nil,
+			"channel":    nil,
+			"users":      []any{},
+			"error":      nil,
+			"signal":     nil,
+		}
+		if l := m.cur[d.band]; l != nil {
+			view["channel"] = map[string]any{"type": l.typ, "channel": l.channel}
+			users := []any{}
+			for s := range l.sinks {
+				users = append(users, map[string]any{"use": s.use, "priority": s.priority})
+			}
+			view["users"] = users
+		}
+		views = append(views, view)
+	}
+	return views
 }

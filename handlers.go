@@ -120,7 +120,7 @@ func (a *agent) handleAbout(w http.ResponseWriter, r *http.Request) {
 
 func (a *agent) handleTuners(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tuners":   []any{a.tuner.tunerView()},
+		"tuners":   a.tuner.tunerViews(),
 		"detected": false,
 	})
 }
