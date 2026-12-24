@@ -16,7 +16,7 @@ services:
       NASNE_URL: "http://<nasneのIPアドレス>:8301" # ← nasne のアドレスに書き換える
       AGENT_NAME: "nasne"
       # NASNE_DUAL: "1" # 地デジと衛星の同時使用（nasne 側 NASNE_RECPT1_DUAL=1 と併用）
-      DENPA_VERSION: "v2.81.6"
+      DENPA_VERSION: "v2.82.1"
       # AGENT_PAIR_TOKEN: ""  # 空なら /config/pair-token に作られる
     volumes:
       - denpa-nasne-agent-config:/config
