@@ -22,11 +22,11 @@ https://blog.hatena.ne.jp/ncos1/ncos1.hatenablog.com/
 
 安定性には環境による面があり、評価を続けている。
 
-denpa v2.80.1 でも稼働中（2026-12-20、申告版を v2.80.1 に更新）。
+denpa v2.81.6 でも稼働中（2026-12-24、申告版を v2.81.6 に更新）。
 
 ## 前提条件
 
-- denpa（v2.70.0・v2.71.0・v2.72.0・v2.74.1・v2.75.1・v2.76.1・v2.76.3・v2.78.0・v2.79.0・v2.80.1 で確認）が動いていること
+- denpa（v2.70.0・v2.71.0・v2.72.0・v2.74.1・v2.75.1・v2.76.1・v2.76.3・v2.78.0・v2.79.0・v2.80.1・v2.81.6 で確認）が動いていること
 - nasne で SonyNasne-debian の nasne-recpt1 が動いていて、エージェントから
   HTTP（ポート 8301）で届くこと
 - nasne へ名前か固定 IP で届くこと。推奨は、ルーターの DHCP 固定割り当てで
@@ -182,7 +182,7 @@ services:
     environment:
       NASNE_URL: "http://<2台目のnasneのIPアドレス>:8301"
       AGENT_NAME: "nasne2"
-      DENPA_VERSION: "v2.79.0" # ← 1 台目と同じ版
+      DENPA_VERSION: "v2.81.6" # ← 1 台目と同じ版
     volumes:
       - denpa-nasne-agent-2-config:/config
     networks:
@@ -224,7 +224,7 @@ volumes:
 | `AGENT_HOST` | 全インターフェース | 待ち受けアドレス |
 | `AGENT_PAIR_TOKEN` | ファイルから | 合言葉。空なら `<設定>/pair-token` を使う |
 | `AGENT_CONFIG_DIR` | `./config` | tls・チャンネルの控え・カード ID の置き場（コンテナでは `/config`） |
-| `DENPA_VERSION` | `v2.79.0` | `/denpa/about` で返す版（相手の denpa の版に合わせる） |
+| `DENPA_VERSION` | `v2.81.6` | `/denpa/about` で返す版（相手の denpa の版に合わせる） |
 
 ## 制限事項
 
