@@ -221,8 +221,11 @@ func TestDualBandSimultaneous(t *testing.T) {
 	if len(views) != 2 {
 		t.Fatalf("tunerViews len=%d, want 2", len(views))
 	}
-	for _, v := range views {
+	for i, v := range views {
 		vm := v.(map[string]any)
+		if vm["rank"] != i {
+			t.Errorf("view %v rank=%v, want %d", vm["name"], vm["rank"], i)
+		}
 		if vm["channel"] == nil {
 			t.Errorf("view %v channel=nil, want busy", vm["name"])
 		}
@@ -253,5 +256,33 @@ func TestNoSignalHasReason(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if !strings.Contains(string(b), "放送がありません") {
 		t.Errorf("無信号の error が空か想定外: %s", strings.TrimSpace(string(b)))
+	}
+}
+
+// TestTunerViewsRankTypesInvariant は denpa の仕様 (docs/agent.md)
+// 「同じ rank のチューナーは受けられる種別がまったく同じでなければならない」
+// を dual / 単独の両方で守ること。dual で同 rank にすると denpa が
+// 1 つの組にまとめ、衛星チューナーが台数に数えられなくなる。
+func TestTunerViewsRankTypesInvariant(t *testing.T) {
+	for _, dual := range []bool{false, true} {
+		m := newTunerManager("http://127.0.0.1:1", "nasne", dual, newLogger(), newEventHub())
+		views := m.tunerViews()
+		byRank := map[int]string{}
+		for _, v := range views {
+			vm := v.(map[string]any)
+			rank, ok := vm["rank"].(int)
+			if !ok {
+				t.Fatalf("dual=%v view %v rank が int でない: %T", dual, vm["name"], vm["rank"])
+			}
+			types := fmt.Sprint(vm["types"])
+			if prev, exists := byRank[rank]; exists && prev != types {
+				t.Errorf("dual=%v rank %d に種別の異なるチューナーが同居: %s と %s (%v)",
+					dual, rank, prev, types, vm["name"])
+			}
+			byRank[rank] = types
+		}
+		if dual && len(byRank) != len(views) {
+			t.Errorf("dual 時は種別ごとに rank が分かれるはず: views=%d ranks=%d", len(views), len(byRank))
+		}
 	}
 }

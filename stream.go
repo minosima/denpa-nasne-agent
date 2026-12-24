@@ -662,21 +662,27 @@ func (m *tunerManager) handleStream(w http.ResponseWriter, r *http.Request) {
 func (m *tunerManager) tunerViews() []any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// rank は denpa の仕様 (docs/agent.md) で「同じ rank のチューナーは
+	// 受けられる種別がまったく同じでなければならない」。dual 時は種別が
+	// 異なるため rank を分けること。同 rank にすると denpa が 1 つの組に
+	// まとめ、衛星チューナーの台数に数えられなくなる (2026-12-24 の不具合)。
 	defs := []struct {
 		band   string
 		suffix string
 		types  []string
+		rank   int
 	}{
-		{"ALL", "", []string{"GR", "BS", "CS"}},
+		{"ALL", "", []string{"GR", "BS", "CS"}, 0},
 	}
 	if m.dual {
 		defs = []struct {
 			band   string
 			suffix string
 			types  []string
+			rank   int
 		}{
-			{"GR", "-gr", []string{"GR"}},
-			{"SAT", "-sat", []string{"BS", "CS"}},
+			{"GR", "-gr", []string{"GR"}, 0},
+			{"SAT", "-sat", []string{"BS", "CS"}, 1},
 		}
 	}
 	views := make([]any, 0, len(defs))
@@ -687,7 +693,7 @@ func (m *tunerManager) tunerViews() []any {
 			"types":      d.types,
 			"receivable": d.types,
 			"disabled":   false,
-			"rank":       0,
+			"rank":       d.rank,
 			"device":     nil,
 			"pin":        m.name + d.suffix,
 			"lnb":        nil,
